@@ -56,6 +56,14 @@ The VMS replaces a front-desk sign-in sheet with a digital, tablet-based check-i
 └──────────────┘ └─────────┘ └──────────────┘
 ```
 
+### Infrastructure Services
+
+| Service | Purpose |
+|---------|---------|
+| **Docker Compose** | Containerizes all services for consistent local development and production deployment. Runs PostgreSQL (database), Redis (job queue + pub/sub), and MinIO (S3-compatible file storage) as managed containers. The backend API can also run in a container for full-stack deployment. |
+| **Redis** | Serves three roles: (1) **BullMQ job queue** backend for async background tasks — data retention cron, heartbeat monitoring, reminder emails, badge expiry enforcement. (2) **Socket.IO adapter** for real-time event broadcasting across multiple server instances — visitor check-in alerts to hosts, kiosk state sync, host acknowledgement. (3) **General cache** — rate-limit counters, session data, frequent DB lookup results, kiosk device last-seen timestamps. |
+| **MinIO** | S3-compatible object storage for file uploads. Stores visitor photos (badge headshots, package labels), signed NDA documents, badge templates, and exported reports. Supports lifecycle policies for automatic data retention enforcement — objects auto-expire when the associated visitor PII retention period elapses. |
+
 ---
 
 ## Architecture Decisions
@@ -369,12 +377,12 @@ Both dates are kept separate because visitors may be pre-registered (date set in
 | **Auth** | JWT-based (staff), Device-token (kiosk), SSO-ready |
 | **File Storage** | S3-compatible (MinIO / AWS S3) with lifecycle policies |
 | **Real-time** | Socket.IO for live host alerts & kiosk state |
-| **Background Jobs** | BullMQ + Redis (retention cron, heartbeat monitoring, reminders) |
+| **Background Jobs** | BullMQ + Redis — job queue for async tasks (retention cron, heartbeat monitoring, email/SMS dispatch, reminders, badge expiry) |
 | **Email** | Provider-agnostic (Nodemailer / SendGrid / Postmark) |
 | **SMS** | Provider-agnostic (Twilio stub) |
 | **PDF** | pdf-lib (NDAs, badges) |
 | **Error Tracking** | Sentry (or Glitchtip for self-hosted) |
-| **Container** | Docker Compose |
+| **Container** | Docker Compose — orchestrates local dev services (PostgreSQL, Redis, MinIO) and production deployment |
 
 ---
 
@@ -433,6 +441,11 @@ vms/
 - pnpm (or npm)
 
 ### Setup
+
+> **Infrastructure services** — all three run in Docker so you don't install them natively:
+> - **PostgreSQL** — the primary database (visits, users, organizations, etc.)
+> - **Redis** — powers async job queues (BullMQ) and real-time notifications (Socket.IO)
+> - **MinIO** — S3-compatible storage for photos, signed documents, and badge assets
 
 ```bash
 # 1. Clone and enter

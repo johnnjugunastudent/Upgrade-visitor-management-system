@@ -31,6 +31,7 @@
   npm install -g pnpm
   ```
 - [ ] Install Docker Desktop — [docker.com](https://www.docker.com/products/docker-desktop/)
+  > **Why Docker?** It runs PostgreSQL (database), Redis (job queue + pub/sub), and MinIO (S3-compatible file storage) locally without installing them natively. The production deployment also uses Docker Compose to orchestrate the full stack — keeping dev and prod environments identical.
 - [ ] Install a REST client (Postman, Bruno, or VS Code Thunder Client)
 - [ ] Sign up for Sentry (or set up Glitchtip for self-hosted error tracking)
   ```bash
@@ -61,12 +62,30 @@
   cp .env.example .env
   ```
 
+- [ ] Configure server settings
+  > **Why server config?** Port, environment, and CORS origins for the kiosk (5173) and dashboard (5174) frontends. Log level controls pino verbosity.
+  ```env
+  PORT=4000
+  NODE_ENV=development
+  CORS_ORIGIN=http://localhost:5173,http://localhost:5174
+  LOG_LEVEL=debug
+  ```
+
+- [ ] Configure error tracking (Sentry)
+  > **Why Sentry?** Error tracking for unhandled backend exceptions, API 5xx responses, and frontend crashes. Swap to Glitchtip for self-hosted.
+  ```env
+  SENTRY_DSN=https://your-dsn@sentry.io/123456
+  SENTRY_ENVIRONMENT=development
+  ```
+
 - [ ] Set database connection
+  > **Why PostgreSQL?** Connection string for Prisma ORM. Host, port, user, password, and database name. Default is local dev via Docker.
   ```env
   DATABASE_URL="postgresql://postgres:postgres@localhost:5432/vms"
   ```
 
 - [ ] Generate and set JWT secrets
+  > **Why JWT?** Tokens for staff/admin login sessions. Access tokens are short-lived (15m); refresh tokens live longer (7d). The kiosk uses device tokens (separate mechanism — not JWT).
   ```bash
   openssl rand -base64 32
   ```
@@ -77,7 +96,14 @@
   JWT_REFRESH_EXPIRATION=7d
   ```
 
+- [ ] Configure Redis (for BullMQ queues + Socket.IO adapter + cache)
+  > **Why Redis?** Three roles: (1) **Background job queue** via BullMQ — handles async tasks like data retention cron, email/SMS dispatch, heartbeat monitoring, and badge expiry enforcement. (2) **Real-time pub/sub** via Socket.IO — notifies hosts instantly when a visitor checks in, and syncs kiosk state across devices. (3) **General cache** — rate-limit counters, session data, frequent DB lookup results.
+  ```env
+  REDIS_URL=redis://localhost:6379
+  ```
+
 - [ ] Configure S3-compatible storage (MinIO for dev)
+  > **Why S3 storage?** Object storage for visitor photos (badge headshots, package labels), signed NDA documents, badge templates, and exported reports. Uses S3 SDK — swap endpoint to AWS S3 in production.
   ```env
   S3_ENDPOINT=http://localhost:9000
   S3_REGION=us-east-1
@@ -86,12 +112,8 @@
   S3_BUCKET=vms-uploads
   ```
 
-- [ ] Configure Redis (for BullMQ queues + Socket.IO adapter)
-  ```env
-  REDIS_URL=redis://localhost:6379
-  ```
-
 - [ ] Configure email (use Ethereal for dev)
+  > **Why email?** Transactional emails: check-in confirmations, visitor invites, host notifications, reminders. Use Ethereal for development; swap to SendGrid / Postmark / SES in production.
   ```env
   SMTP_HOST=smtp.ethereal.email
   SMTP_PORT=587
@@ -102,6 +124,7 @@
   ```
 
 - [ ] Configure SMS (optional, Twilio stub)
+  > **Why SMS?** SMS notifications for visitor check-in alerts and reminders. Leave empty to disable SMS.
   ```env
   SMS_PROVIDER=twilio
   TWILIO_ACCOUNT_SID=
@@ -110,38 +133,35 @@
   ```
 
 - [ ] Configure Slack / Teams webhooks (optional)
+  > **Why chat webhooks?** Webhook URLs for host notification delivery via chat platform. Leave empty to disable chat notifications.
   ```env
   SLACK_WEBHOOK_URL=
   TEAMS_WEBHOOK_URL=
   ```
 
 - [ ] Set kiosk configuration
+  > **Why kiosk config?** Idle timeout resets the kiosk to the welcome screen to protect visitor privacy on shared devices.
   ```env
   KIOSK_IDLE_TIMEOUT_MINUTES=2
   KIOSK_AUTO_RESET=true
   ```
 
-- [ ] Configure error tracking (Sentry)
-  ```env
-  SENTRY_DSN=https://your-dsn@sentry.io/123456
-  SENTRY_ENVIRONMENT=development
-  ```
-
-- [ ] Configure data retention
-  ```env
-  RETENTION_VISITOR_PII_DAYS=90
-  RETENTION_DOCUMENTS_DAYS=1095
-  RETENTION_AUDIT_LOG_DAYS=2555
-  RETENTION_HEARTBEAT_DAYS=30
-  ```
-
 - [ ] Configure kiosk heartbeat monitoring
+  > **Why heartbeats?** Each kiosk sends a heartbeat every 60s. A BullMQ recurring job checks for devices that haven't checked in within the timeout (default 5 min) and fires an alert (email + Slack/Teams) — essential for unattended kiosk fleets.
   ```env
   HEARTBEAT_INTERVAL_SECONDS=60
   HEARTBEAT_TIMEOUT_MINUTES=5
   ```
 
+- [ ] Configure upload settings
+  > **Why upload limits?** Maximum file size (bytes) for visitor photos, package labels, and signed documents. Upload directory relative to project root.
+  ```env
+  MAX_FILE_SIZE=5242880
+  UPLOAD_DIR=./uploads
+  ```
+
 - [ ] Configure badge printing
+  > **Why badge settings?** Card dimensions follow standard ID-1 format (credit-card sized). QR code encodes the visit ID for turnstile/building-entry scanning. Default expiry is 8 hours after check-in.
   ```env
   BADGE_CARD_WIDTH_MM=63.5             # ~2.5" — standard ID-1 card width
   BADGE_CARD_HEIGHT_MM=88.9            # ~3.5" — standard ID-1 card height
@@ -152,12 +172,22 @@
   ```
 
 - [ ] Configure photo capture
+  > **Why photo settings?** Badge headshot settings. Photos are resized to max width on upload and a thumbnail is generated for dashboard/kiosk preview. Placeholder (silhouette) shown when visitor skips photo.
   ```env
   PHOTO_STORAGE_PATH=./uploads/photos  # Absolute path; leave empty to default to {UPLOAD_DIR}/photos
   PHOTO_MAX_WIDTH_PX=1024              # Max width for resized badge photos
   PHOTO_THUMBNAIL_SIZE_PX=150          # Thumbnail size for dashboard/kiosk preview
   PHOTO_ALLOW_SKIP=true                # Allow visitors to skip photo at check-in
   PHOTO_PLACEHOLDER_COLOR=#f3f4f6     # Background color for silhouette placeholder
+  ```
+
+- [ ] Configure data retention
+  > **Why retention?** Auto-purge visitor PII for GDPR/CCPA compliance. Each data category has its own retention period — visitor PII (90d), signed documents (3yr), audit logs (7yr), heartbeat logs (30d).
+  ```env
+  RETENTION_VISITOR_PII_DAYS=90
+  RETENTION_DOCUMENTS_DAYS=1095
+  RETENTION_AUDIT_LOG_DAYS=2555
+  RETENTION_HEARTBEAT_DAYS=30
   ```
 
 ---
@@ -167,6 +197,7 @@
 **Objective:** Create, migrate, seed, and explore the PostgreSQL database.
 
 - [ ] Start PostgreSQL (Docker)
+  > **Why PostgreSQL?** The primary database for the application — stores all visitor records, visits, user accounts, organizations, locations, departments, signed documents metadata, audit logs, and configuration data. Prisma ORM handles migrations, queries, and type-safe access.
   ```bash
   docker-compose up -d db
   ```
@@ -200,6 +231,11 @@
 **Objective:** Start all services locally.
 
 ### 4.1 Infrastructure (Docker)
+
+> **Infrastructure services** — all three run in Docker so you don't install them natively:
+> - **PostgreSQL** — the primary database (visits, users, organizations, etc.)
+> - **Redis** — powers async job queues (BullMQ) and real-time notifications (Socket.IO)
+> - **MinIO** — S3-compatible storage for photos, signed documents, and badge assets
 
 ```bash
 docker-compose up -d db redis storage

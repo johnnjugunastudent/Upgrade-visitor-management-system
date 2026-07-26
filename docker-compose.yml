@@ -1,10 +1,29 @@
 version: '3.8'
 
-# Skeleton Docker Compose — extend per phase
-# Phase 1: PostgreSQL + backend API
-# Future: Redis, MinIO, kiosk/dashboard frontends
+# ─── Infrastructure Services ──────────────────────────────────────
+# Local development environment for VMS. Run individual services or
+# start all with: docker-compose up -d
+#
+# Expected full stack (add per phase):
+#   db        — PostgreSQL (primary database)
+#   redis     — Job queue (BullMQ) + real-time pub/sub (Socket.IO)
+#   storage   — MinIO (S3-compatible file storage)
+#   backend   — Express API (Node.js/TypeScript)
+#
+# Current phase: Phase 1 (db + redis + storage + backend)
+# Future: add kiosk and dashboard frontend services
+# ───────────────────────────────────────────────────────────────────
 
 services:
+
+  # ── db — PostgreSQL ────────────────────────────────────────────
+  # Primary database for all application data:
+  #   - Visitors, visits, invites (core check-in flow)
+  #   - Users, organizations, locations, departments (multi-tenancy)
+  #   - Documents, badge records, audit logs, deliveries
+  #   - Watchlist entries, screening config, webhook events
+  # Prisma ORM manages schema via migrations and provides type-safe queries.
+  # ──────────────────────────────────────────────────────────────────
   db:
     image: postgres:16-alpine
     environment:
@@ -21,6 +40,62 @@ services:
       timeout: 5s
       retries: 5
 
+  # ── redis — Job Queue & Pub/Sub ────────────────────────────────
+  # Serves three critical roles for the VMS platform:
+  #   - BullMQ job queue: async background tasks (data retention cron,
+  #     heartbeat monitoring, reminder emails, SMS dispatch, badge expiry)
+  #   - Socket.IO adapter: real-time event broadcasting across server
+  #     instances (check-in alerts to hosts, kiosk state sync)
+  #   - General cache: rate-limit counters, session data
+  # ──────────────────────────────────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    command: ["redis-server", "--appendonly", "yes"]
+
+  # ── storage — MinIO (S3-compatible) ─────────────────────────────
+  # Object storage for all file uploads:
+  #   - Visitor photos (badge headshots, package labels)
+  #   - Signed NDA documents (PDF)
+  #   - Badge templates and exported reports (CSV/PDF)
+  #   - Lifecycle policies for automatic PII retention enforcement
+  # Access via S3 SDK (AWS SDK v3) — MinIO API is wire-compatible.
+  # Console UI available at http://localhost:9001 (login: minio/minio123)
+  # ──────────────────────────────────────────────────────────────────
+  storage:
+    image: minio/minio:latest
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    environment:
+      MINIO_ROOT_USER: minio
+      MINIO_ROOT_PASSWORD: minio123
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    command: server /data --console-address ":9001"
+
+  # ── backend — Express API ──────────────────────────────────────
+  # Main API gateway serving both kiosk and dashboard frontends:
+  #   - JWT auth (staff) + device-token auth (kiosk devices)
+  #   - RBAC middleware (admin, host, frontdesk, security)
+  #   - Tenancy isolation (auto-injects organizationId)
+  #   - Socket.IO for real-time host notifications
+  #   - Audit logging, rate limiting, webhook dispatch
+  #   - PDF generation (badges, NDAs) via pdf-lib
+  # ──────────────────────────────────────────────────────────────────
   backend:
     build:
       context: ./backend
@@ -37,3 +112,5 @@ services:
 
 volumes:
   postgres_data:
+  redis_data:
+  minio_data:

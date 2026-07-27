@@ -375,6 +375,29 @@ curl -X POST http://localhost:4000/api/invites \
   }'
 ```
 
+**Invite mechanics (applies to both options):**
+
+**Pre-check-in link:** The confirmation email includes a unique link: `https://kiosk/checkin?token=<inviteToken>`. When opened on the kiosk, the token is validated and the visitor's details are pre-filled — skipping the name/company/email entry step. The link expires after the scheduled visit time passes.
+
+**Auto-match by email:** When a visitor checks in at the kiosk and enters their email, the system queries pending invites for that email + location. If a match is found, the visit auto-associates with the invite's host/department and the form is pre-filled. The visitor only needs to confirm or update details.
+
+**Department-invite claim behavior (Option B only):** When an invite targets a department (no specific host), the Invite record has `hostId: null` and `departmentId` is set. The first host to:
+1. Acknowledge the check-in notification, OR
+2. Greet the visitor in person and mark the visit as acknowledged
+
+...**claims** the invite. This sets `Invite.claimingHostId` and converts the invite from department-scoped to host-scoped. Other hosts in the department stop receiving notifications for that visitor. If no host claims it within the reminder window, it escalates to the **Department Manager**.
+
+**Recurring invites:** Add a `repeatRule` field to the Invite model (JSON, nullable):
+```json
+{
+  "frequency": "weekly" | "monthly",
+  "interval": 1,    // every N weeks/months
+  "daysOfWeek": [1, 3, 5],  // for weekly: 0=Sun, 1=Mon, etc.
+  "endDate": "2027-02-01"    // null = indefinite
+}
+```
+A BullMQ cron job runs daily at midnight, checks for recurring invites whose `repeatRule` matches the current date, and auto-creates child `Visit` records with `status: EXPECTED`. This avoids creating a separate Invite row per occurrence — one row with a rule is sufficient.
+
 ### 6.7 Check In a Visitor (Department Routing)
 
 **Option A — Visitor picks a department (notify all hosts in that department):**
@@ -412,7 +435,7 @@ curl -X POST http://localhost:4000/api/visits/checkin \
 1. If `hostId` is provided → notify only that host
 2. If only `departmentId` is provided → notify ALL hosts in that department
 3. If no hosts are assigned to the department → notify the front desk
-4. If no host acknowledges within the reminder window → escalate to department manager / front desk
+4. If no host acknowledges within the reminder window → escalate to **Department Manager** (role), then front desk if the department has no manager assigned
 
 ### 6.8 Check Out a Visitor
 
@@ -497,7 +520,7 @@ curl -X GET http://localhost:4000/api/locations/1/evacuation \
 - [ ] **Department selection during check-in** — visitor picks a department (not a specific host). The visit stores a `departmentId` instead of (or alongside) `hostId`.
 - [ ] **Department-based host routing** — on check-in, look up all hosts assigned to the selected department and notify ALL of them. If no hosts are assigned, fall back to notifying the front desk.
 - [ ] Host lookup by department (list hosts in a department for kiosk display)
-- [ ] Pre-registration matching (auto-match by email on check-in)
+- [ ] **Pre-registration matching (backend)** — when a visitor checks in, query pending invites by email + location. If matched, associate the Visit with the invite's host/department and mark the invite as consumed. Returns match metadata so the kiosk can pre-fill the form.
 - [ ] Basic email service (provider-agnostic interface)
 - [ ] Email notification sent to **all hosts in the selected department** on check-in
 - [ ] **Device-token authentication middleware** — validate `X-Kiosk-Token` header on public kiosk endpoints
@@ -532,7 +555,10 @@ curl -X GET http://localhost:4000/api/locations/1/evacuation \
 - [ ] "Visitor checked in" real-time notification to **department hosts** — if a specific host was selected, notify only that host. If only a department was selected, notify ALL hosts in the department.
 - [ ] "Visitor waiting" reminder (BullMQ delayed job) — if no host acknowledged within the timeout, notify the next tier (all department hosts → front desk)
 - [ ] Invite/pre-registration CRUD — supports both `hostId` (exact person) and `departmentId` (anyone in the department can claim the visit)
-- [ ] Recurring visitor support
+  - Invite token generation (for pre-check-in link) — store hashed token on Invite, expose raw token once in API response
+  - Invite claim endpoint (`POST /api/invites/:id/claim`) — sets `claimingHostId`, converts department-scoped to host-scoped, stops notifications to other hosts
+- [ ] **Auto-match UI (kiosk frontend)** — after entering email, the kiosk calls the backend match endpoint. If a match is found, pre-fills the form fields (name, company, host/department) and shows "You have an invitation from [Host] at [Department]" banner. Visitor can confirm, override, or dismiss. Phase 2 handles the backend matching logic; this task implements the kiosk-side flow.
+- [ ] Recurring visitor support — `repeatRule` JSON field on Invite model (`{ frequency, interval, daysOfWeek?, endDate }`) + BullMQ cron job that runs daily and auto-creates `EXPECTED` Visit records for matching recurring invites
 - [ ] Invite confirmation email with instructions (includes department info + parking/map)
 
 #### Frontend — Dashboard (Host view)
@@ -759,7 +785,7 @@ The full schema lives in `backend/prisma/schema.prisma`. Key models:
 | `User` | Staff (host, frontdesk, security, admin). Each host is assigned to a department. |
 | `Visitor` | Guest person record |
 | `Visit` | Check-in/out event linked to a visitor |
-| `Invite` | Pre-registration by a host |
+| `Invite` | Pre-registration by a host. Fields: `hostId` (nullable — null for department-targeted invites), `departmentId` (nullable — set when targeting a department), `claimingHostId` (nullable — set when a host claims a department invite), `repeatRule` (JSON, nullable — recurring schedule), `inviteToken` (unique token for pre-check-in link), `scheduledAt` (visit date/time), `expiresAt` (link/token expiry) |
 | `Document` | Signed NDAs, uploaded files |
 | `WatchlistEntry` | Blocked visitors |
 | `Delivery` | Package log |

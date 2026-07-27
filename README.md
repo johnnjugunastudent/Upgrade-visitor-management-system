@@ -29,7 +29,7 @@ The VMS replaces a front-desk sign-in sheet with a digital, tablet-based check-i
 - **Department-based routing** — visitors select the department they're visiting; the system automatically notifies all hosts in that department
 - **Legal document signing** — NDAs and waivers signed electronically before entry
 - **Badge printing** — QR-coded visitor badges with photo, host/department, company, visit date, and expiry time
-- **Delivery tracking — log incoming packages with recipient notification
+- **Delivery tracking** — log incoming packages with recipient notification
 - **Third-party integrations** — Slack, Teams, Google Calendar, and a public API
 
 ---
@@ -321,6 +321,12 @@ Both dates are kept separate because visitors may be pre-registered (date set in
 
 ### 3. Pre-Registration / Invites
 - Employees invite visitors ahead of time
+- **Two invite targeting modes:**
+  - **Specific host (`hostId`)** — the invite is assigned to one person. Only that host is notified when the visitor checks in.
+  - **Department (`departmentId`)** — the invite is open to anyone in the department. The first host to acknowledge / greet the visitor **claims** the invite, converting it from department-scoped to host-scoped. Subsequent notifications stop for other hosts in that department.
+- **Pre-check-in link:** The confirmation email includes a unique link (e.g., `https://kiosk/checkin?token=<inviteToken>`). Opening it on the kiosk pre-fills the visitor's details and skips the name/company/email step. The link expires after the scheduled visit time passes.
+- **Auto-match by email:** When a visitor checks in at the kiosk and enters their email, the system looks up any pending invites for that email + location. If found, the visit auto-associates with the invite's host/department and pre-fills the check-in form — the visitor only needs to confirm or update details.
+- **Recurring visitor decision:** A single `Invite` row stores a `repeatRule` field (JSON with `{ "frequency": "weekly" | "monthly", "interval": number, "endDate": string }` or `null` for one-time). A BullMQ cron job checks recurring invites daily and auto-creates child `Visit` records for the current date if conditions match. This avoids proliferating rows for each occurrence.
 - Auto-sends confirmation email with instructions, parking info, maps
 - Recurring visitor support (contractors, weekly visitors)
 
@@ -360,6 +366,7 @@ Both dates are kept separate because visitors may be pre-registered (date set in
 |------|-------------|
 | **Visitor** | Check-in at kiosk, no login required |
 | **Host / Employee** | Gets notified, can pre-register guests |
+| **Department Manager** | Manages a department's hosts, receives escalation alerts when no host acknowledges a visitor within the reminder window, configures department-level screening rules |
 | **Front Desk / Receptionist** | Manual check-in, watchlist review, add photo post-check-in |
 | **Admin** | Configure locations, users, security, integrations, analytics. Cross-tenant queries (with bypass flag) |
 | **Security Officer** | View visitor logs, watchlist flags, evacuation lists |

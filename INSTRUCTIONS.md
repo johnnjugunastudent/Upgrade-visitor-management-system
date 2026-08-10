@@ -45,7 +45,7 @@
 |---------|---------------|
 | **Express + TypeScript** | Backend scaffold in `backend/src/` |
 | **Prisma ORM** | Schema in `backend/prisma/schema.prisma` |
-| **React + Vite** | Frontend scaffolds in `kiosk/` and `dashboard/` |
+| **React + Vite** | Frontend scaffolds in `frontend/kiosk/` and `frontend/dashboard/` |
 | **Socket.IO** | Real-time notifications layer |
 | **BullMQ** | Background job queue with Redis (retention cron, heartbeats, reminders) |
 | **Sentry** | Error tracking for backend + frontend |
@@ -255,7 +255,7 @@ pnpm dev
 ### 4.3 Kiosk Frontend
 
 ```bash
-cd kiosk
+cd frontend/kiosk
 pnpm install
 pnpm dev
 # → http://localhost:5173
@@ -264,7 +264,7 @@ pnpm dev
 ### 4.4 Admin Dashboard
 
 ```bash
-cd dashboard
+cd frontend/dashboard
 pnpm install
 pnpm dev
 # → http://localhost:5174
@@ -446,13 +446,17 @@ curl -X POST http://localhost:4000/api/visits/1/checkout \
   -d '{"ndaSigned": true, "feedback": {"rating": 5, "remarks": "Great visit"}}'
 ```
 
+> **Access:** `FRONT_DESK` + `ADMIN` JWTs. Check-outs are **org-scoped** — `bypassTenancy` never applies to this write path, even for admins (see the Multi-Tenancy Isolation note in README.md). Every check-in/check-out is audit-logged with `performedByRole` (`FRONT_DESK` / `ADMIN`).
+
 ### 6.9 Emergency Evacuation List
 
 ```bash
 curl -X GET http://localhost:4000/api/locations/1/evacuation \
-  -H "Authorization: Bearer <SECURITY_JWT>"
+  -H "Authorization: Bearer <SECURITY_OR_FRONT_DESK_JWT>"
 # Returns all currently checked-in visitors grouped by department
 ```
+
+> **Access:** `SECURITY` + `FRONT_DESK`. Front desk is granted read access so receptionists can answer "who's in the building right now" when no Security Officer is on shift — the README User Roles table reflects this.
 
 ---
 
@@ -773,6 +777,30 @@ The badge follows an exact layout specification documented in the [README.md](./
 
 ---
 
+### Phase 10 — Front Desk (Receptionist) Dashboard
+
+**Objective:** Role-scoped receptionist view, evacuation access for FRONT_DESK, and admin-override audit tagging.
+
+#### Backend
+- [x] `AuditLog.performedByRole` field — `ADMIN | FRONT_DESK | DEVICE | HOST | SYSTEM` recorded on every check-in/check-out (`backend/prisma/schema.prisma`)
+- [x] RBAC middleware (`authenticate` / `requireRole`) — role-gated staff routes
+- [x] `GET /api/locations/:id/evacuation` granted to `SECURITY` + `FRONT_DESK` (org-scoped read)
+- [x] Audit service recording `performedByRole`
+
+#### Frontend — Dashboard
+- [x] Role-gated routing — `FRONT_DESK` users land on the Front Desk dashboard, not the admin view
+- [x] Live visitor board (Expected / Checked-in / Overdue) with real-time updates (Socket.IO in production, interval polling in mock mode)
+- [x] One-click check-out per checked-in row + manual walk-in check-in with department→host routing
+- [x] Pending approvals queue (read-only visibility for front desk)
+- [x] Watchlist alerts (staff-facing — "notify, don't block")
+- [x] Deliveries — log a package (carrier, recipient, photo) and confirm pending pickups
+- [x] Add/replace visitor photo (`PUT /api/visits/:id/photo`)
+- [x] Evacuation list button on the live board
+
+> **Guardrails:** Admin manual check-in/out stays **org-scoped** — `bypassTenancy` is for cross-tenant reads/reporting only and never applies to write paths. Admin actions are audit-tagged as `ADMIN` override, so security reviews can separate them from normal Front Desk or kiosk (`DEVICE`) check-ins.
+
+---
+
 ## Prisma Schema Overview
 
 The full schema lives in `backend/prisma/schema.prisma`. Key models:
@@ -792,7 +820,7 @@ The full schema lives in `backend/prisma/schema.prisma`. Key models:
 | `ScreeningQuestion` | Custom questions per location |
 | `ScreeningResponse` | Visitor answers |
 | `Badge` | QR-coded badge per visit. Fields: visitId, photoStatus (captured/placeholder/added_later), qrCodeUrl, printedAt |
-| `AuditLog` | Immutable activity log |
+| `AuditLog` | Immutable activity log. Fields: `action`, `performedByUserId`, `performedByRole` (`ADMIN` \| `FRONT_DESK` \| `DEVICE` \| `HOST` \| `SYSTEM` — recorded on every check-in/check-out so security reviews can filter for "admin override" actions), `metadata` (JSON), `deletedVisitorId` (plain String, survives visitor hard-delete), `ipAddress`, `createdAt` |
 | `Integration` | Per-location Slack/Teams/Calendar config |
 | `WebhookEvent` | Outgoing webhook event log |
 | `Device` | Registered kiosk device (token-hashed auth) |

@@ -16,7 +16,10 @@ datasource db {
 // Delivery, ScreeningQuestion, ScreeningResponse,
 // Badge (fields: visitId, photoStatus: captured|placeholder|added_later,
 //        qrCodeUrl, printedAt),
-// AuditLog, Integration, WebhookEvent, Device, SignatureEvent
+// AuditLog (fields: action, performedByUserId, performedByRole
+//        ADMIN|FRONT_DESK|DEVICE|HOST|SYSTEM, metadata Json,
+//        deletedVisitorId String — survives visitor hard-delete),
+// Integration, WebhookEvent, Device, SignatureEvent
 
 model Organization {
   id        String   @id @default(uuid())
@@ -29,4 +32,26 @@ model Organization {
 model User {
   id    String @id @default(uuid())
   email String @unique
+}
+
+// Immutable activity log (retention: 7 years, hard-delete only).
+// Every visitor write (check-in / check-out / photo / delivery) must record
+// `performedByRole` so a security review can filter for "Admin override"
+// actions — a meaningfully different signal than a normal Front Desk or
+// kiosk check-in. `deletedVisitorId` is a plain String (not an FK) so the
+// log survives visitor PII hard-deletion (see Architecture Decision 4).
+model AuditLog {
+  id                String    @id @default(uuid())
+  organizationId    String
+  action            String // e.g. "VISIT_CHECKED_IN", "VISIT_CHECKED_OUT", "VISIT_MANUAL_CHECKOUT"
+  performedByUserId String?
+  performedByRole   String // "ADMIN" | "FRONT_DESK" | "DEVICE" | "HOST" | "SYSTEM"
+  visitId           String?
+  deletedVisitorId  String?
+  metadata          Json?
+  ipAddress         String?
+  createdAt         DateTime  @default(now())
+
+  @@index([organizationId, createdAt])
+  @@index([performedByRole])
 }

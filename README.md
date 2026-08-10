@@ -215,6 +215,8 @@ GET /api/health
 - Cross-tenant queries require an explicit `bypassTenancy: true` flag in the request context, which is only available to `ADMIN` role users
 - The `Organization` and `User` tables themselves are not tenant-scoped (users authenticate into an org)
 
+**Scope of `bypassTenancy`:** `bypassTenancy` exists **only** for cross-tenant *reads* and *reporting* (admin analytics, cross-org audits). It **never** applies to write paths — most importantly, **manual check-in / check-out is always scoped to the acting user's own `organizationId`**. An Admin cannot check a visitor in or out at a location belonging to a different organization, even when `bypassTenancy` is available on other queries. Check-in/out writes are org-scoped, full stop — do not conflate the two mechanisms.
+
 **Example middleware behavior:**
 ```typescript
 // Without bypass — auto-injects organizationId
@@ -358,6 +360,20 @@ Both dates are kept separate because visitors may be pre-registered (date set in
 - Access control system stub (badge/turnstile API)
 - Public API + webhooks
 
+### 10. Front Desk (Receptionist) Dashboard
+
+Users with the `FRONT_DESK` role land on a purpose-built receptionist view, not the full admin dashboard. Analytics/reporting, integrations, org/location/department management, user management, and billing stay Admin-only.
+
+- **Live visitor board (primary/default screen)** — Expected / Checked-in / Overdue sections or a filterable list. Each row shows visitor name, host or department, purpose, check-in time, and status. Updates in real time (Socket.IO events in production; interval polling in mock mode) — no manual refresh needed.
+- **Manual check-in / check-out** — walk-in check-in form mirroring the kiosk department→host routing (Core Features §1); one-click check-out directly on each checked-in row (wraps `POST /api/visits/:id/checkout`, §6.8 in INSTRUCTIONS.md).
+- **Pending approvals queue** — read-only visibility so front desk can tell a waiting visitor what's happening (approvals stay with admins).
+- **Watchlist alerts** — staff-facing silent alert (Architecture Decision — Watchlist & Security); never blocks the visitor's own kiosk flow ("notify, don't block").
+- **Deliveries** — log a package (carrier, recipient, photo) and confirm pending pickups.
+- **Add/replace visitor photo** — wraps `PUT /api/visits/:id/photo` for visitors who skipped the photo step at the kiosk.
+- **Evacuation list** — read access granted to `FRONT_DESK` (see INSTRUCTIONS §6.9).
+
+**Audit tagging:** every check-in / check-out audit entry records `performedByRole` — `ADMIN` | `FRONT_DESK` | `DEVICE` | `HOST` | `SYSTEM` — so a security review can filter specifically for "Admin override" actions, a meaningfully different signal than a normal Front Desk or kiosk check-in.
+
 ---
 
 ## User Roles
@@ -367,8 +383,8 @@ Both dates are kept separate because visitors may be pre-registered (date set in
 | **Visitor** | Check-in at kiosk, no login required |
 | **Host / Employee** | Gets notified, can pre-register guests |
 | **Department Manager** | Manages a department's hosts, receives escalation alerts when no host acknowledges a visitor within the reminder window, configures department-level screening rules |
-| **Front Desk / Receptionist** | Manual check-in, watchlist review, add photo post-check-in |
-| **Admin** | Configure locations, users, security, integrations, analytics. Cross-tenant queries (with bypass flag) |
+| **Front Desk / Receptionist** | Role-scoped **Front Desk dashboard** — live visitor board (expected / checked-in / overdue, real-time updates), one-click check-out on every checked-in row, manual walk-in check-in with department→host routing, pending-approvals visibility, watchlist alerts, deliveries (log package with photo, confirm pickup), add photo post-check-in, emergency evacuation list. Check-in/out audit entries tagged `FRONT_DESK` |
+| **Admin** | Configure locations, users, security, integrations, analytics. Cross-tenant queries (with bypass flag). Manual check-in/out — org-scoped only and audit-tagged as `ADMIN` override |
 | **Security Officer** | View visitor logs, watchlist flags, evacuation lists |
 
 ---
@@ -417,21 +433,21 @@ vms/
 │   +-- package.json
 │   +-- tsconfig.json
 │
-+-- kiosk/                       # Touch-optimized kiosk frontend (React/Vite)
-│   +-- src/
-│   │   +-- components/
-│   │   +-- pages/
-│   │   +-- hooks/
-│   │   +-- lib/                # Device-token storage, offline queue
-│   +-- package.json
-│
-+-- dashboard/                   # Admin & host dashboard (React/Vite)
-│   +-- src/
-│   │   +-- components/
-│   │   +-- pages/
-│   │   +-- hooks/
-│   │   +-- lib/
-│   +-- package.json
++-- frontend/                    # Frontend apps (React/Vite)
+│   +-- kiosk/                   # Touch-optimized kiosk frontend (Phase 2+)
+│   │   +-- src/
+│   │   │   +-- components/
+│   │   │   +-- pages/
+│   │   │   +-- hooks/
+│   │   │   +-- lib/            # Device-token storage, offline queue
+│   │   +-- package.json
+│   +-- dashboard/               # Admin & host dashboard (live)
+│       +-- src/
+│       │   +-- components/
+│       │   +-- pages/
+│       │   +-- hooks/
+│       │   +-- lib/            # API client, mock store
+│       +-- package.json
 │
 +-- docker-compose.yml           # PostgreSQL + Redis + MinIO + API
 +-- .env.example                 # Environment template
@@ -478,8 +494,16 @@ npx prisma db seed
 pnpm dev
 # → http://localhost:4000
 
-# 7. Start frontend (in another terminal)
-cd ../kiosk
+# 7. Start the admin dashboard (in another terminal)
+cd frontend/dashboard
+pnpm install && pnpm dev
+# → http://localhost:5174 (admin dashboard)
+# Demo logins (mock mode by default) — password is "password" for all:
+#   alice@acme.com  → Admin (full admin dashboard)
+#   elena@acme.com  → Front Desk (receptionist dashboard)
+
+# 8. Kiosk frontend (Phase 2+) — scaffold lands at frontend/kiosk/
+cd frontend/kiosk
 pnpm install && pnpm dev
 # → http://localhost:5173 (kiosk)
 ```
@@ -499,6 +523,7 @@ pnpm install && pnpm dev
 | **7** | Analytics dashboard + CSV/PDF exports | ❌ |
 | **8** | Integrations: Slack, Teams, Calendar, webhooks, access control | ❌ |
 | **9** | Polish: i18n, offline queue, accessibility, data retention cron, S3 lifecycle policies | ❌ |
+| **10** | Front Desk dashboard: role-scoped receptionist view, evacuation access for FRONT_DESK, admin-override audit tagging (`performedByRole`) | ✅ |
 
 See [INSTRUCTIONS.md](./INSTRUCTIONS.md) for the detailed sprint breakdown.
 
